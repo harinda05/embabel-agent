@@ -19,6 +19,7 @@ import com.embabel.agent.api.channel.OutputChannel
 import com.embabel.agent.api.common.Asyncer
 import com.embabel.agent.api.common.PlatformServices
 import com.embabel.agent.api.common.autonomy.Autonomy
+import com.embabel.agent.api.common.guardrails.GuardrailValidator
 import com.embabel.agent.api.event.AgenticEventListener
 import com.embabel.agent.core.AgentPlatform
 import com.embabel.agent.spi.AgentProcessRepository
@@ -50,6 +51,7 @@ data class SpringContextPlatformServices(
     override val outputChannel: OutputChannel,
     override val templateRenderer: TemplateRenderer,
     val customLogicalExpressionParser: LogicalExpressionParser? = null,
+    val customGuardrailValidators: List<GuardrailValidator>? = null,
     private val applicationContext: ApplicationContext?,
 ) : PlatformServices {
 
@@ -63,6 +65,8 @@ data class SpringContextPlatformServices(
         }
         LogicalExpressionParser.of(*parsers.toTypedArray())
     }
+
+    override val guardrailValidators = applicationContext?.getBeansOfType<GuardrailValidator>()?.values?.toList() ?: emptyList()
 
     override fun withEventListener(agenticEventListener: AgenticEventListener): PlatformServices {
         return copy(

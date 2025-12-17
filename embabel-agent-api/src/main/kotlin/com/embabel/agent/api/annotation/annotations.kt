@@ -16,11 +16,14 @@
 package com.embabel.agent.api.annotation
 
 import com.embabel.agent.api.common.PlannerType
+import com.embabel.agent.api.common.guardrails.DefaultGuardrailValidator
+import com.embabel.agent.api.common.guardrails.GuardrailValidator
 import com.embabel.agent.core.IoBinding
 import com.embabel.common.core.types.Semver.Companion.DEFAULT_VERSION
 import com.embabel.common.core.types.ZeroToOne
 import org.springframework.core.annotation.AliasFor
 import org.springframework.stereotype.Component
+import kotlin.reflect.KClass
 
 
 /**
@@ -150,3 +153,22 @@ annotation class Action(
 annotation class RequireNameMatch(
     val value: String = "",
 )
+
+/**
+ * Declares a guardrail on an @Action method (or on an entire agent class).
+ * Can be repeated thanks to Kotlin's built-in support.
+ */
+@Target(AnnotationTarget.FUNCTION, AnnotationTarget.CLASS)
+@Retention(AnnotationRetention.RUNTIME)
+@Repeatable
+annotation class Guardrail(
+    /** Named policy like "noHarm", "noPII", "legalCompliance", … */
+    val policy: String = "",
+    /** Custom validator bean (optional). Defaults to the built-in one. */
+    val validator: KClass<out GuardrailValidator> = DefaultGuardrailValidator::class,
+    val phase: Phase = Phase.BOTH,
+    val message: String = "Guardrail violation"
+)
+
+/** PRE = before action execution, POST = after, BOTH = both */
+enum class Phase { PRE, POST, BOTH }

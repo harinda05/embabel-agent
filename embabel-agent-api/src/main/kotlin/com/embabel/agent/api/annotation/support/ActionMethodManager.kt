@@ -15,7 +15,10 @@
  */
 package com.embabel.agent.api.annotation.support
 
+import com.embabel.agent.api.annotation.Guardrail
 import com.embabel.agent.api.common.TransformationActionContext
+import com.embabel.agent.api.common.guardrails.GuardrailEvaluation
+import com.embabel.agent.api.common.guardrails.GuardrailValidator
 import com.embabel.agent.core.Action
 import org.springframework.ai.tool.ToolCallback
 import java.lang.reflect.Method
@@ -35,6 +38,7 @@ interface ActionMethodManager {
         method: Method,
         instance: Any,
         toolCallbacksOnInstance: List<ToolCallback>,
+        guardrails: List<GuardrailEvaluation>
     ): Action
 
     /**

@@ -23,6 +23,7 @@ import com.embabel.agent.api.common.OperationContext
 import com.embabel.agent.api.common.PlannerType
 import com.embabel.agent.api.common.StuckHandler
 import com.embabel.agent.api.common.ToolObject
+import com.embabel.agent.api.common.guardrails.GuardrailEvaluation
 import com.embabel.agent.core.*
 import com.embabel.agent.core.Export
 import com.embabel.agent.core.support.NIRVANA
@@ -175,7 +176,8 @@ class AgentMetadataReader(
 
         val conditions = conditionMethods.map { createCondition(it, instance) }.toSet()
         val (actions, actionGoals) = actionMethods.map { actionMethod ->
-            val action = actionMethodManager.createAction(actionMethod, instance, toolCallbacksOnInstance)
+            val guardrails = findGuardrailsForAction(actionMethod)
+            val action = actionMethodManager.createAction(actionMethod, instance, toolCallbacksOnInstance, guardrails)
             Pair(action, createGoalFromActionMethod(actionMethod, action, instance))
         }.unzip()
 
@@ -234,6 +236,19 @@ class AgentMetadataReader(
         }
 
         return agent
+    }
+
+    private fun findGuardrailsForAction(actionMethod: Method): List<GuardrailEvaluation> {
+        val guardrailEvals = mutableListOf<GuardrailEvaluation>()
+
+        actionMethod.getAnnotationsByType(Guardrail::class.java).forEach { gr ->
+            guardrailEvals += GuardrailEvaluation(
+                annotation = gr,
+                validatorClass = gr.validator,
+                phase = gr.phase
+            )
+        }
+        return guardrailEvals
     }
 
     private fun findConditionMethods(type: Class<*>): List<Method> {

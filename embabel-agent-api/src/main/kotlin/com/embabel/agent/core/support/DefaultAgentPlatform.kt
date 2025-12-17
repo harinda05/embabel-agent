@@ -17,6 +17,7 @@ package com.embabel.agent.core.support
 
 import com.embabel.agent.api.channel.OutputChannel
 import com.embabel.agent.api.common.Asyncer
+import com.embabel.agent.api.common.guardrails.GuardrailValidator
 import com.embabel.agent.api.event.AgentDeploymentEvent
 import com.embabel.agent.api.event.AgentProcessCreationEvent
 import com.embabel.agent.api.event.AgenticEventListener
@@ -60,6 +61,7 @@ open class DefaultAgentPlatform(
     private val outputChannel: OutputChannel,
     private val templateRenderer: TemplateRenderer,
     customLogicalExpressionParser: LogicalExpressionParser? = null,
+    val customGuardrailValidators: List<GuardrailValidator>? = null,
     private val applicationContext: ApplicationContext? = null,
 ) : AgentPlatform {
 
@@ -84,6 +86,7 @@ open class DefaultAgentPlatform(
         templateRenderer = templateRenderer,
         agentProcessRepository = agentProcessRepository,
         customLogicalExpressionParser = customLogicalExpressionParser,
+        customGuardrailValidators = customGuardrailValidators,
     )
 
     init {

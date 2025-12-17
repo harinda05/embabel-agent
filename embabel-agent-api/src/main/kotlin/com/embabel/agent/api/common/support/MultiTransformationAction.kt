@@ -18,6 +18,7 @@ package com.embabel.agent.api.common.support
 import com.embabel.agent.api.common.SomeOf
 import com.embabel.agent.api.common.Transformation
 import com.embabel.agent.api.common.TransformationActionContext
+import com.embabel.agent.api.common.guardrails.GuardrailEvaluation
 import com.embabel.agent.core.*
 import com.embabel.agent.core.support.AbstractAction
 import com.embabel.plan.CostComputation
@@ -42,6 +43,7 @@ class MultiTransformationAction<O : Any>(
     private val referencedInputProperties: Set<String>? = null,
     toolGroups: Set<ToolGroupRequirement>,
     private val block: Transformation<List<Any>, O>,
+    private val guardrails: List<GuardrailEvaluation> = emptyList(),
 ) : AbstractAction(
     name = name,
     description = description,

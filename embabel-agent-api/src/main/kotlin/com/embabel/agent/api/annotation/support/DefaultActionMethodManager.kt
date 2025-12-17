@@ -17,6 +17,7 @@ package com.embabel.agent.api.annotation.support
 
 import com.embabel.agent.api.annotation.AwaitableResponseException
 import com.embabel.agent.api.common.TransformationActionContext
+import com.embabel.agent.api.common.guardrails.GuardrailEvaluation
 import com.embabel.agent.api.common.support.MultiTransformationAction
 import com.embabel.agent.core.Action
 import com.embabel.agent.core.IoBinding
@@ -56,6 +57,7 @@ internal class DefaultActionMethodManager(
         method: Method,
         instance: Any,
         toolCallbacksOnInstance: List<ToolCallback>,
+        guardrails: List<GuardrailEvaluation>
     ): Action {
         requireNonAmbiguousParameters(method)
         val actionAnnotation = method.getAnnotation(com.embabel.agent.api.annotation.Action::class.java)

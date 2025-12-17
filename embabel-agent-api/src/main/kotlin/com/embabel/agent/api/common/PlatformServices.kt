@@ -17,6 +17,7 @@ package com.embabel.agent.api.common
 
 import com.embabel.agent.api.channel.OutputChannel
 import com.embabel.agent.api.common.autonomy.Autonomy
+import com.embabel.agent.api.common.guardrails.GuardrailValidator
 import com.embabel.agent.api.event.AgenticEventListener
 import com.embabel.agent.core.AgentPlatform
 import com.embabel.agent.spi.AgentProcessRepository
@@ -66,6 +67,8 @@ interface PlatformServices {
     val outputChannel: OutputChannel
 
     val templateRenderer: TemplateRenderer
+
+    val guardrailValidators: List<GuardrailValidator>?
 
     fun autonomy(): Autonomy
 

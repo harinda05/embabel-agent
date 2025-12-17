@@ -15,6 +15,7 @@
  */
 package com.embabel.agent.core
 
+import com.embabel.agent.api.common.guardrails.GuardrailEvaluation
 import com.embabel.common.util.indent
 import com.embabel.common.util.indentLines
 import com.embabel.common.util.loggerFor
@@ -112,6 +113,7 @@ data class ActionMetadata(
     val effects: EffectSpec,
     val canRerun: Boolean,
     val qos: ActionQos,
+    val guardrails: List<GuardrailEvaluation> = emptyList(),
 ) {
 
     constructor(
@@ -124,6 +126,6 @@ data class ActionMetadata(
         preconditions = action.preconditions,
         effects = action.effects,
         canRerun = action.canRerun,
-        qos = action.qos,
+        qos = action.qos
     )
 }
