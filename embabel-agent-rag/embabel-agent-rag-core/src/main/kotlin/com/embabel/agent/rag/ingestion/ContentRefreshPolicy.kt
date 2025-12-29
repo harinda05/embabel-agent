@@ -17,6 +17,7 @@ package com.embabel.agent.rag.ingestion
 
 import com.embabel.agent.rag.model.NavigableDocument
 import com.embabel.agent.rag.store.ChunkingContentElementRepository
+import com.embabel.common.util.loggerFor
 
 /**
  * Policy to determine whether content should be refreshed
@@ -25,7 +26,7 @@ import com.embabel.agent.rag.store.ChunkingContentElementRepository
 interface ContentRefreshPolicy {
 
     /**
-     * Should we reread the document at the given rootUri
+     * Should we reread the document at the given rootUri?
      */
     fun shouldReread(
         repository: ChunkingContentElementRepository,
@@ -33,13 +34,20 @@ interface ContentRefreshPolicy {
     ): Boolean
 
     /**
-     * Should we refresh the given document we've read
+     * Should we refresh the given document we've read?
      */
     fun shouldRefreshDocument(
         repository: ChunkingContentElementRepository,
         root: NavigableDocument,
     ): Boolean
 
+    /**
+     * Ingest the document at the given rootUri if needed according to the policy.
+     * @param repository the repository to check and write to
+     * @param hierarchicalContentReader the reader to parse the document
+     * @param rootUri the uri of the document to ingest
+     * @return the ingested document if it was ingested, or null if no ingestion
+     */
     fun ingestUriIfNeeded(
         repository: ChunkingContentElementRepository,
         hierarchicalContentReader: HierarchicalContentReader,
@@ -48,6 +56,18 @@ interface ContentRefreshPolicy {
         if (shouldReread(repository, rootUri)) {
             val document = hierarchicalContentReader.parseUrl(rootUri)
             if (shouldRefreshDocument(repository, document)) {
+                if (repository.existsRootWithUri(rootUri)) {
+                    loggerFor<ContentRefreshPolicy>().info(
+                        "Refreshing EXISTING document at uri {}: Deleting old content",
+                        rootUri,
+                    )
+                    repository.deleteRootAndDescendants(rootUri)
+                } else {
+                    loggerFor<ContentRefreshPolicy>().info(
+                        "Ingesting NEW document at uri {}",
+                        rootUri,
+                    )
+                }
                 repository.writeAndChunkDocument(document)
                 return document
             }

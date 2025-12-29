@@ -20,6 +20,7 @@ import com.embabel.agent.rag.model.LeafSection
 import com.embabel.agent.rag.model.MaterializedDocument
 import com.embabel.agent.rag.model.NavigableSection
 import com.embabel.agent.tools.file.FileReadTools
+import com.embabel.common.util.VisualizableTask
 import org.apache.tika.detect.DefaultDetector
 import org.apache.tika.detect.Detector
 import org.apache.tika.exception.ZeroByteFileException
@@ -144,8 +145,14 @@ class TikaHierarchicalContentReader : HierarchicalContentReader {
         resourcePath: String,
     ): MaterializedDocument {
         val resource: Resource = DefaultResourceLoader().getResource(resourcePath)
+
+        // Set the resource name in metadata so markdown-by-extension detection works
+        val metadata = Metadata()
+        val filename = resource.filename ?: resourcePath.substringAfterLast('/')
+        metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, filename)
+
         return resource.inputStream.use { inputStream ->
-            parseContent(inputStream, resourcePath)
+            parseContent(inputStream, resourcePath, metadata)
         }
     }
 
@@ -205,6 +212,15 @@ class TikaHierarchicalContentReader : HierarchicalContentReader {
                 return parseHtml(rawContent, metadata, uri)
             }
 
+            // For markdown files, read directly and skip Tika parsing to avoid archive detection issues
+            val isMarkdownByExtension = metadata.get(TikaCoreProperties.RESOURCE_NAME_KEY)?.endsWith(".md") == true
+            val isMarkdownByType = detectedType.contains("markdown")
+            if (isMarkdownByExtension || isMarkdownByType) {
+                val charset = getCharsetFromMetadata(metadata)
+                val content = bufferedStream.readBytes().toString(charset)
+                return parseMarkdown(content, metadata, uri)
+            }
+
             val handler = BodyContentHandler(-1) // No limit on content size
             val parseContext = ParseContext()
 
@@ -219,8 +235,7 @@ class TikaHierarchicalContentReader : HierarchicalContentReader {
             }
 
             return when {
-                detectedType.contains("markdown") || metadata.get(TikaCoreProperties.RESOURCE_NAME_KEY)
-                    ?.endsWith(".md") == true || hasMarkdownHeaders -> {
+                hasMarkdownHeaders -> {
                     parseMarkdown(content, metadata, uri)
                 }
 
@@ -841,11 +856,18 @@ class TikaHierarchicalContentReader : HierarchicalContentReader {
 
         logger.info("Processing {} files for parsing", files.size)
 
-        for ((index, filePath) in files.withIndex()) {
-            if ((index + 1) % 100 == 0) {
-                logger.info("Progress: {}/{} files processed", index + 1, files.size)
-            }
+        fun logProgress(current: Int) {
+            val progress = VisualizableTask(
+                name = "Parsing files",
+                current = current,
+                total = files.size
+            )
+            logger.info(progress.createProgressBar())
+        }
 
+        logProgress(0)
+
+        for ((index, filePath) in files.withIndex()) {
             try {
                 val result = parseFile(fileTools, filePath)
                 if (result != null) {
@@ -865,6 +887,7 @@ class TikaHierarchicalContentReader : HierarchicalContentReader {
                 errors.add(error)
                 logger.error(error, e)
             }
+            logProgress(index + 1)
         }
 
         val processingTime = Duration.between(startTime, Instant.now())

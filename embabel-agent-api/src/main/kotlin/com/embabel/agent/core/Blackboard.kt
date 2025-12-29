@@ -19,6 +19,7 @@ import com.embabel.agent.api.common.Aggregation
 import com.embabel.common.core.types.HasInfoString
 import com.embabel.common.util.findAllSupertypes
 import com.embabel.common.util.loggerFor
+import org.jetbrains.annotations.ApiStatus
 import org.springframework.core.KotlinDetector
 import java.lang.reflect.Constructor
 import java.lang.reflect.ParameterizedType
@@ -155,8 +156,14 @@ interface Blackboard : Bindable, MayHaveLastResult, HasInfoString {
                     aggregationClass as Class<Aggregation>,
                 )
             if (aggregationInstance != null) {
-                return true;
+                return true
             }
+        }
+
+        // Special handling for lastResult - check the last entry
+        if (variable == IoBinding.LAST_RESULT_BINDING) {
+            val last = lastResult()
+            return last != null && satisfiesType(last, type)
         }
 
         if (variable != IoBinding.DEFAULT_BINDING) {
@@ -201,6 +208,12 @@ interface Blackboard : Bindable, MayHaveLastResult, HasInfoString {
                 loggerFor<ProcessContext>().info("Adding megazord {} to blackboard", this)
                 this += aggregationInstance
             }
+        }
+
+        // Special handling for lastResult - check the last entry
+        if (variable == IoBinding.LAST_RESULT_BINDING) {
+            val last = lastResult()
+            return if (last != null && satisfiesType(last, type)) last else null
         }
 
         if (variable != IoBinding.DEFAULT_BINDING) {
@@ -260,6 +273,13 @@ interface Blackboard : Bindable, MayHaveLastResult, HasInfoString {
      * Prefer more strongly typed usage patterns
      */
     fun expressionEvaluationModel(): Map<String, Any>
+
+    /**
+     * Clear all entries from the blackboard.
+     * Not intended for use in user code.
+     */
+    @ApiStatus.Internal
+    fun clear()
 
 }
 

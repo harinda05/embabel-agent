@@ -76,7 +76,7 @@ const val BANNER_CHAR = "."
  */
 @Service
 @ConditionalOnProperty(
-    name = ["embabel.agent.platform.logging.personality"],
+    name = ["embabel.agent.logging.personality"],
     havingValue = "severance"
 )
 class SeveranceLoggingAgenticEventListener : LoggingAgenticEventListener(
@@ -137,6 +137,9 @@ class SeveranceLoggingAgenticEventListener : LoggingAgenticEventListener(
         "[${e.processId}] ${highlight("WILES")}: formulated plan ${e.plan.infoString(verbose = e.agentProcess.processContext.processOptions.verbosity.showLongPlans)} from ${e.worldState.infoString()}".color(
             LumonColorPalette.MEMBRANE
         )
+
+    override fun getStateTransitionEventMessage(e: StateTransitionEvent): String =
+        "[${e.processId}] ${highlight("WELLNESS")}: Your new department assignment is ${e.newState::class.java.simpleName}. The work is mysterious and important."
 
     override fun getProcessCompletionMessage(e: AgentProcessFinishedEvent): String =
         """

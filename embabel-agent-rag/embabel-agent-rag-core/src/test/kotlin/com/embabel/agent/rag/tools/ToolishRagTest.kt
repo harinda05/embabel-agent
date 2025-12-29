@@ -16,19 +16,120 @@
 package com.embabel.agent.rag.tools
 
 import com.embabel.agent.rag.model.Chunk
-import com.embabel.agent.rag.model.Retrievable
 import com.embabel.agent.rag.service.*
-import com.embabel.common.core.types.SimilarityResult
 import com.embabel.common.core.types.SimpleSimilaritySearchResult
 import com.embabel.common.core.types.TextSimilaritySearchRequest
-import io.mockk.*
-import org.junit.jupiter.api.Assertions.*
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 
 class ToolishRagTest {
 
-    private fun createChunk(id: String, text: String): Chunk =
+    @Nested
+    inner class TryHyDETests {
+
+        @Test
+        fun `contribution should include context and word count`() {
+            val hyde = TryHyDE(context = "The history of the Roman Empire", maxWords = 100)
+
+            val contribution = hyde.contribution()
+
+            assertTrue(contribution.contains("The history of the Roman Empire"))
+            assertTrue(contribution.contains("100 words"))
+        }
+
+        @Test
+        fun `should use default word count of 50`() {
+            val hyde = TryHyDE(context = "Test context")
+
+            assertEquals(50, hyde.maxWords)
+            assertTrue(hyde.contribution().contains("50 words"))
+        }
+
+        @Test
+        fun `contribution should include HyDE instructions`() {
+            val hyde = TryHyDE(context = "Quantum computing basics")
+
+            val contribution = hyde.contribution()
+
+            assertTrue(contribution.contains("hypothetical document"))
+            assertTrue(contribution.contains("vector search"))
+        }
+    }
+
+    @Nested
+    inner class HintsTests {
+
+        @Test
+        fun `withHint should add hint to ToolishRag`() {
+            val vectorSearch = mockk<VectorSearch>()
+            val hint = TryHyDE(context = "Test context")
+
+            val toolishRag = ToolishRag(
+                name = "test-rag",
+                description = "Test RAG",
+                searchOperations = vectorSearch
+            ).withHint(hint)
+
+            assertEquals(1, toolishRag.hints.size)
+            assertTrue(toolishRag.hints[0] is TryHyDE)
+        }
+
+        @Test
+        fun `withHint should accumulate multiple hints`() {
+            val vectorSearch = mockk<VectorSearch>()
+            val hint1 = TryHyDE(context = "Context 1")
+            val hint2 = TryHyDE(context = "Context 2")
+
+            val toolishRag = ToolishRag(
+                name = "test-rag",
+                description = "Test RAG",
+                searchOperations = vectorSearch
+            ).withHint(hint1).withHint(hint2)
+
+            assertEquals(2, toolishRag.hints.size)
+        }
+
+        @Test
+        fun `notes should include hint contributions`() {
+            val vectorSearch = mockk<VectorSearch>()
+            val hint = TryHyDE(context = "Roman Empire history", maxWords = 75)
+
+            val toolishRag = ToolishRag(
+                name = "test-rag",
+                description = "Test RAG",
+                searchOperations = vectorSearch,
+                hints = listOf(hint)
+            )
+
+            val notes = toolishRag.notes()
+
+            assertTrue(notes.contains("Roman Empire history"))
+            assertTrue(notes.contains("75 words"))
+        }
+
+        @Test
+        fun `should have empty hints by default`() {
+            val vectorSearch = mockk<VectorSearch>()
+
+            val toolishRag = ToolishRag(
+                name = "test-rag",
+                description = "Test RAG",
+                searchOperations = vectorSearch
+            )
+
+            assertTrue(toolishRag.hints.isEmpty())
+        }
+    }
+
+    private fun createChunk(
+        id: String,
+        text: String,
+    ): Chunk =
         Chunk(id = id, text = text, parentId = "parent", metadata = emptyMap())
 
     @Nested
@@ -104,6 +205,25 @@ class ToolishRagTest {
         }
 
         @Test
+        fun `should include lucene syntax notes in notes`() {
+            val textSearch = mockk<TextSearch>()
+            val support = "basic +, -, and quotes for phrases"
+            every {
+                textSearch.luceneSyntaxNotes
+            } returns support
+
+            val toolishRag = ToolishRag(
+                name = "test-rag",
+                description = "Test RAG",
+                searchOperations = textSearch
+            )
+
+            val notes = toolishRag.notes()
+
+            assertTrue(notes.contains("Lucene search syntax support: $support"))
+        }
+
+        @Test
         fun `should include custom goal in notes`() {
             val vectorSearch = mockk<VectorSearch>()
             val customGoal = "Find all relevant documents about Kotlin"
@@ -140,8 +260,8 @@ class ToolishRagTest {
                 vectorSearch.vectorSearch(
                     match<TextSimilaritySearchRequest> { request ->
                         request.query == "test query" &&
-                            request.topK == 10 &&
-                            request.similarityThreshold == 0.5
+                                request.topK == 10 &&
+                                request.similarityThreshold == 0.5
                     },
                     Chunk::class.java
                 )
@@ -207,8 +327,8 @@ class ToolishRagTest {
                 textSearch.textSearch(
                     match<TextSimilaritySearchRequest> { request ->
                         request.query == "+kotlin +coroutines" &&
-                            request.topK == 5 &&
-                            request.similarityThreshold == 0.7
+                                request.topK == 5 &&
+                                request.similarityThreshold == 0.7
                     },
                     Chunk::class.java
                 )
@@ -232,20 +352,25 @@ class ToolishRagTest {
             assertEquals("0 results:", result)
         }
 
+    }
+
+    @Nested
+    inner class RegexSearchToolsTests {
+
         @Test
-        fun `regexSearch should delegate to TextSearch with correct parameters`() {
-            val textSearch = mockk<TextSearch>()
+        fun `regexSearch should delegate to RegexSearchOperations with correct parameters`() {
+            val regexSearch = mockk<RegexSearchOperations>()
             val chunk = createChunk("chunk1", "Error E001 occurred")
 
             every {
-                textSearch.regexSearch(any<Regex>(), any(), Chunk::class.java)
+                regexSearch.regexSearch(any<Regex>(), any(), Chunk::class.java)
             } returns listOf(SimpleSimilaritySearchResult(match = chunk, score = 1.0))
 
-            val tools = TextSearchTools(textSearch)
+            val tools = RegexSearchTools(regexSearch)
             val result = tools.regexSearch("E\\d{3}", 10)
 
             verify {
-                textSearch.regexSearch(
+                regexSearch.regexSearch(
                     match<Regex> { it.pattern == "E\\d{3}" },
                     10,
                     Chunk::class.java
@@ -258,13 +383,13 @@ class ToolishRagTest {
 
         @Test
         fun `regexSearch should return formatted empty results`() {
-            val textSearch = mockk<TextSearch>()
+            val regexSearch = mockk<RegexSearchOperations>()
 
             every {
-                textSearch.regexSearch(any<Regex>(), any(), Chunk::class.java)
+                regexSearch.regexSearch(any<Regex>(), any(), Chunk::class.java)
             } returns emptyList()
 
-            val tools = TextSearchTools(textSearch)
+            val tools = RegexSearchTools(regexSearch)
             val result = tools.regexSearch("nonexistent pattern", 10)
 
             assertEquals("0 results:", result)
@@ -272,23 +397,117 @@ class ToolishRagTest {
 
         @Test
         fun `regexSearch should handle multiple matches`() {
-            val textSearch = mockk<TextSearch>()
+            val regexSearch = mockk<RegexSearchOperations>()
             val chunk1 = createChunk("chunk1", "Error E001")
             val chunk2 = createChunk("chunk2", "Error E002")
 
             every {
-                textSearch.regexSearch(any<Regex>(), any(), Chunk::class.java)
+                regexSearch.regexSearch(any<Regex>(), any(), Chunk::class.java)
             } returns listOf(
                 SimpleSimilaritySearchResult(match = chunk1, score = 1.0),
                 SimpleSimilaritySearchResult(match = chunk2, score = 1.0)
             )
 
-            val tools = TextSearchTools(textSearch)
+            val tools = RegexSearchTools(regexSearch)
             val result = tools.regexSearch("E\\d{3}", 10)
 
             assertTrue(result.contains("2 results:"))
             assertTrue(result.contains("Error E001"))
             assertTrue(result.contains("Error E002"))
+        }
+    }
+
+    @Nested
+    inner class ResultsListenerTests {
+
+        @Test
+        fun `vectorSearch should publish event with non-negative running time`() {
+            val vectorSearch = mockk<VectorSearch>()
+            val chunk = createChunk("chunk1", "Test content")
+            var capturedEvent: ResultsEvent? = null
+
+            every {
+                vectorSearch.vectorSearch(any<TextSimilaritySearchRequest>(), Chunk::class.java)
+            } returns listOf(SimpleSimilaritySearchResult(match = chunk, score = 0.9))
+
+            val listener = ResultsListener { event -> capturedEvent = event }
+            val tools = VectorSearchTools(vectorSearch, listener)
+            tools.vectorSearch("test query", 10, 0.5)
+
+            assertTrue(capturedEvent != null)
+            assertTrue(capturedEvent!!.runningTime >= java.time.Duration.ZERO)
+            assertTrue(capturedEvent!!.timestamp <= java.time.Instant.now())
+            assertEquals("test query", capturedEvent!!.query)
+            assertEquals(1, capturedEvent!!.results.size)
+        }
+
+        @Test
+        fun `textSearch should publish event with non-negative running time`() {
+            val textSearch = mockk<TextSearch>()
+            val chunk = createChunk("chunk1", "Test content")
+            var capturedEvent: ResultsEvent? = null
+
+            every {
+                textSearch.textSearch(any<TextSimilaritySearchRequest>(), Chunk::class.java)
+            } returns listOf(SimpleSimilaritySearchResult(match = chunk, score = 0.85))
+
+            val listener = ResultsListener { event -> capturedEvent = event }
+            val tools = TextSearchTools(textSearch, listener)
+            tools.textSearch("+kotlin", 5, 0.7)
+
+            assertTrue(capturedEvent != null)
+            assertTrue(capturedEvent!!.runningTime >= java.time.Duration.ZERO)
+            assertTrue(capturedEvent!!.timestamp <= java.time.Instant.now())
+            assertEquals("+kotlin", capturedEvent!!.query)
+            assertEquals(1, capturedEvent!!.results.size)
+        }
+
+        @Test
+        fun `regexSearch should publish event with non-negative running time`() {
+            val regexSearch = mockk<RegexSearchOperations>()
+            val chunk = createChunk("chunk1", "Error E001")
+            var capturedEvent: ResultsEvent? = null
+
+            every {
+                regexSearch.regexSearch(any<Regex>(), any(), Chunk::class.java)
+            } returns listOf(SimpleSimilaritySearchResult(match = chunk, score = 1.0))
+
+            val listener = ResultsListener { event -> capturedEvent = event }
+            val tools = RegexSearchTools(regexSearch, listener)
+            tools.regexSearch("E\\d{3}", 10)
+
+            assertTrue(capturedEvent != null)
+            assertTrue(capturedEvent!!.runningTime >= java.time.Duration.ZERO)
+            assertTrue(capturedEvent!!.timestamp <= java.time.Instant.now())
+            assertEquals("E\\d{3}", capturedEvent!!.query)
+            assertEquals(1, capturedEvent!!.results.size)
+        }
+
+        @Test
+        fun `timestamp should represent start time calculated from running time`() {
+            val vectorSearch = mockk<VectorSearch>()
+            val chunk = createChunk("chunk1", "Test content")
+            var capturedEvent: ResultsEvent? = null
+
+            every {
+                vectorSearch.vectorSearch(any<TextSimilaritySearchRequest>(), Chunk::class.java)
+            } answers {
+                Thread.sleep(50) // Simulate 50ms search time
+                listOf(SimpleSimilaritySearchResult(match = chunk, score = 0.9))
+            }
+
+            val beforeSearch = java.time.Instant.now()
+            val listener = ResultsListener { event -> capturedEvent = event }
+            val tools = VectorSearchTools(vectorSearch, listener)
+            tools.vectorSearch("test query", 10, 0.5)
+            val afterSearch = java.time.Instant.now()
+
+            assertTrue(capturedEvent != null)
+            assertTrue(capturedEvent!!.runningTime >= java.time.Duration.ofMillis(50))
+            assertTrue(capturedEvent!!.runningTime < java.time.Duration.ofSeconds(1))
+            // Timestamp should be the start time (before or at beforeSearch)
+            assertTrue(capturedEvent!!.timestamp >= beforeSearch.minusMillis(10))
+            assertTrue(capturedEvent!!.timestamp <= afterSearch.minus(capturedEvent!!.runningTime).plusMillis(10))
         }
     }
 
@@ -358,13 +577,13 @@ class ToolishRagTest {
                 searchOperations = vectorSearch
             )
 
-            assertEquals(SimpleRagResponseFormatter, toolishRag.formatter)
+            assertEquals(SimpleRetrievableResultsFormatter, toolishRag.formatter)
         }
 
         @Test
         fun `should accept custom formatter`() {
             val vectorSearch = mockk<VectorSearch>()
-            val customFormatter = mockk<RagResponseFormatter>()
+            val customFormatter = mockk<RetrievableResultsFormatter>()
 
             val toolishRag = ToolishRag(
                 name = "test",

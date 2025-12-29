@@ -15,9 +15,11 @@
  */
 package com.embabel.agent.api.common.support
 
+import com.embabel.agent.api.annotation.support.isStateType
 import com.embabel.agent.api.common.SomeOf
 import com.embabel.agent.api.common.Transformation
 import com.embabel.agent.api.common.TransformationActionContext
+import com.embabel.agent.api.event.StateTransitionEvent
 import com.embabel.agent.api.common.guardrails.GuardrailEvaluation
 import com.embabel.agent.core.*
 import com.embabel.agent.core.support.AbstractAction
@@ -26,6 +28,9 @@ import com.embabel.plan.CostComputation
 /**
  * Transformer that can take multiple inputs.
  * The block takes a List<Any>.
+ * Used from within ActionMethodManager to support methods with multiple parameters.
+ * Handles @State returns from @Action types
+ * @param clearBlackboard if true, clears the blackboard on completion before binding the output
  */
 class MultiTransformationAction<O : Any>(
     name: String,
@@ -35,6 +40,7 @@ class MultiTransformationAction<O : Any>(
     cost: CostComputation = { 0.0 },
     value: CostComputation = { 0.0 },
     canRerun: Boolean = false,
+    clearBlackboard: Boolean = false,
     qos: ActionQos = ActionQos(),
     inputs: Set<IoBinding>,
     private val inputClasses: List<Class<*>>,
@@ -43,7 +49,6 @@ class MultiTransformationAction<O : Any>(
     private val referencedInputProperties: Set<String>? = null,
     toolGroups: Set<ToolGroupRequirement>,
     private val block: Transformation<List<Any>, O>,
-    private val guardrails: List<GuardrailEvaluation> = emptyList(),
 ) : AbstractAction(
     name = name,
     description = description,
@@ -55,6 +60,7 @@ class MultiTransformationAction<O : Any>(
     outputs = calculateOutputs(outputVarName, outputClass),
     toolGroups = toolGroups,
     canRerun = canRerun,
+    clearBlackboard = clearBlackboard,
     qos = qos,
 ) {
 
@@ -78,8 +84,37 @@ class MultiTransformationAction<O : Any>(
                 action = this,
             )
         )
-        if (output != null && !(output is Unit || output::class.java == Void::class.java)) {
-            bindOutput(processContext, output)
+
+        if (output != null) {
+            if (clearBlackboard) {
+                // Clear blackboard if requested
+                // This facilitates looping and also increases efficiency
+                logger.info(
+                    "Action {} returned class {}: clearing blackboard and binding only the output instance",
+                    name,
+                    output::class.java.name,
+                )
+                processContext.blackboard.clear()
+            }
+
+            if (isStateType(output.javaClass)) {
+                processContext.onProcessEvent(
+                    StateTransitionEvent(
+                        agentProcess = processContext.agentProcess,
+                        newState = output,
+                    )
+                )
+            }
+
+            if (!(output is Unit || output::class.java == Void::class.java)) {
+                bindOutput(processContext, output)
+            } else {
+                // Add sentinel for void/Unit returns to invalidate any @Trigger precondition
+                processContext.agentProcess += ActionVoidResult
+            }
+        } else {
+            // Add sentinel for null returns to invalidate any @Trigger precondition
+            processContext.agentProcess += ActionVoidResult
         }
     }
 

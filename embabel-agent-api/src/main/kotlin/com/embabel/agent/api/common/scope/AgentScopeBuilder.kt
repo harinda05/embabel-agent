@@ -24,7 +24,10 @@ import com.embabel.agent.core.AgentScope
  */
 interface AgentScopeBuilder {
 
-    fun build(): AgentScope
+    /**
+     * Emit an AgentScope
+     */
+    fun createAgentScope(): AgentScope
 
     companion object {
 
@@ -37,12 +40,12 @@ interface AgentScopeBuilder {
         }
 
         /**
-         * Create an AgentScopeBuilder from an AgentPlatform,
-         * exposing all actions and goals
+         * Create an AgentScopeBuilder from multiple instances of classes annotated with @Agent or @EmbabelComponent.
+         * Combines all actions, goals, and conditions from the provided instances.
          */
         @JvmStatic
-        fun fromPlatform(agentPlatform: AgentPlatform): AgentScopeBuilder {
-            return FromPlatformAgentScopeBuilder(agentPlatform)
+        fun fromInstances(vararg instances: Any): AgentScopeBuilder {
+            return FromInstancesAgentScopeBuilder(instances.toList())
         }
     }
 }
@@ -51,9 +54,30 @@ private class FromInstanceAgentScopeBuilder(
     private val instance: Any,
 ) : AgentScopeBuilder {
 
-    override fun build(): AgentScope {
+    override fun createAgentScope(): AgentScope {
         return AgentMetadataReader().createAgentMetadata(instance)
             ?: throw IllegalArgumentException("$instance does not have agent metadata: @Agent or @EmbabelComponent annotation required")
+    }
+}
+
+private class FromInstancesAgentScopeBuilder(
+    private val instances: List<Any>,
+) : AgentScopeBuilder {
+
+    override fun createAgentScope(): AgentScope {
+        val reader = AgentMetadataReader()
+        val scopes = instances.map { instance ->
+            reader.createAgentMetadata(instance)
+                ?: throw IllegalArgumentException("$instance does not have agent metadata: @Agent or @EmbabelComponent annotation required")
+        }
+
+        return AgentScope(
+            name = "combined-scope",
+            description = "Combined scope from ${instances.size} instances",
+            actions = scopes.flatMap { it.actions },
+            goals = scopes.flatMap { it.goals }.toSet(),
+            conditions = scopes.flatMap { it.conditions }.toSet(),
+        )
     }
 }
 
@@ -61,7 +85,7 @@ private class FromPlatformAgentScopeBuilder(
     private val agentPlatform: AgentPlatform,
 ) : AgentScopeBuilder {
 
-    override fun build(): AgentScope {
+    override fun createAgentScope(): AgentScope {
         return agentPlatform
     }
 }

@@ -87,28 +87,15 @@ data class RepositoryReferenceProvider(
         url: String,
         description: String,
         branch: String? = null,
-        depth: Int? = null,
+        depth: Int = 1,
     ): ClonedRepositoryReference {
         val tempDir = createTempDirectory()
 
         try {
             logger.debug("Cloning a Git repository from {} into temp dir {}", url, tempDir.absolutePathString())
-            val cloneCommand = Git.cloneRepository()
-                .setURI(url)
-                .setDirectory(tempDir.toFile())
-                .setCloneAllBranches(branch == null)
+            callCloneCommand(url, tempDir, branch, depth)
 
-            branch?.let { cloneCommand.setBranch(it) }
-            depth?.let { cloneCommand.setDepth(it) }
-
-            cloneCommand.call().use { git ->
-                // Verify clone was successful
-                if (!Files.exists(tempDir.resolve(".git"))) {
-                    throw IllegalStateException("Clone operation completed but .git directory not found")
-                }
-            }
-
-            logger.info("✅ Cloned Git repository from {} into temp dir {}", url, tempDir.absolutePathString())
+            logger.info("✅ Cloned Git repository {} into temp dir {}", url, tempDir.absolutePathString())
             return ClonedRepositoryReference(
                 url = url,
                 description = description,
@@ -123,10 +110,7 @@ data class RepositoryReferenceProvider(
             } catch (cleanupEx: Exception) {
                 e.addSuppressed(cleanupEx)
             }
-            throw when (e) {
-                is GitAPIException -> e
-                else -> e
-            }
+            throw e
         }
     }
 
@@ -140,28 +124,14 @@ data class RepositoryReferenceProvider(
         description: String,
         targetDirectory: Path,
         branch: String? = null,
-        depth: Int? = null,
+        depth: Int = 1,
     ): ClonedRepositoryReference {
         if (Files.exists(targetDirectory) && Files.list(targetDirectory).use { it.findFirst().isPresent }) {
             throw IllegalArgumentException("Target directory $targetDirectory already exists and is not empty")
         }
 
         Files.createDirectories(targetDirectory.parent)
-
-        val cloneCommand = Git.cloneRepository()
-            .setURI(url)
-            .setDirectory(targetDirectory.toFile())
-            .setCloneAllBranches(branch == null)
-
-        branch?.let { cloneCommand.setBranch(it) }
-        depth?.let { cloneCommand.setDepth(it) }
-
-        cloneCommand.call().use { git ->
-            // Verify clone was successful
-            if (!Files.exists(targetDirectory.resolve(".git"))) {
-                throw IllegalStateException("Clone operation completed but .git directory not found")
-            }
-        }
+        callCloneCommand(url, targetDirectory, branch, depth)
 
         return ClonedRepositoryReference(
             url = url,
@@ -174,6 +144,28 @@ data class RepositoryReferenceProvider(
 
     private fun createTempDirectory(): Path {
         return Files.createTempDirectory("embabel-git-")
+    }
+
+    private fun callCloneCommand(
+        url: String,
+        targetDir: Path,
+        branch: String? = null,
+        depth: Int,
+    ) {
+        val cloneCommand = Git.cloneRepository()
+            .setURI(url)
+            .setDirectory(targetDir.toFile())
+            .setCloneAllBranches(branch == null)
+            .setDepth(depth)
+
+        branch?.let { cloneCommand.setBranch(it) }
+
+        cloneCommand.call().use { git ->
+            // Verify clone was successful
+            if (!Files.exists(targetDir.resolve(".git"))) {
+                throw IllegalStateException("Clone operation completed but .git directory not found")
+            }
+        }
     }
 
     companion object {

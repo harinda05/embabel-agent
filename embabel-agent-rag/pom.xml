@@ -4,7 +4,7 @@
     <parent>
         <groupId>com.embabel.agent</groupId>
         <artifactId>embabel-agent-parent</artifactId>
-        <version>0.3.1-SNAPSHOT</version>
+        <version>0.3.2-SNAPSHOT</version>
     </parent>
     <artifactId>embabel-agent-rag</artifactId>
     <packaging>pom</packaging>
@@ -21,18 +21,13 @@
 
     <modules>
         <module>embabel-agent-rag-core</module>
+        <module>embabel-agent-rag-pipeline</module>
         <module>embabel-agent-rag-lucene</module>
         <module>embabel-agent-rag-tika</module>
-        <module>embabel-agent-rag-pipeline</module>
     </modules>
 
     <dependencies>
         <!-- Main Dependencies -->
-        <dependency>
-            <groupId>com.embabel.common</groupId>
-            <artifactId>embabel-common-ai</artifactId>
-        </dependency>
-
         <dependency>
             <groupId>com.embabel.agent</groupId>
             <artifactId>embabel-agent-api</artifactId>

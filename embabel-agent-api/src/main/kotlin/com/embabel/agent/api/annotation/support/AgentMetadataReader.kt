@@ -29,18 +29,15 @@ import com.embabel.agent.core.Export
 import com.embabel.agent.core.support.NIRVANA
 import com.embabel.agent.core.support.Rerun
 import com.embabel.agent.core.support.safelyGetToolCallbacksFrom
-import com.embabel.agent.spi.validation.AgentStructureValidator
-import com.embabel.agent.spi.validation.AgentValidationManager
-import com.embabel.agent.spi.validation.DefaultAgentValidationManager
-import com.embabel.agent.spi.validation.GoapPathToCompletionValidator
+import com.embabel.agent.spi.validation.*
 import com.embabel.common.core.types.Semver
 import com.embabel.common.util.NameUtils
 import com.embabel.common.util.loggerFor
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import org.slf4j.LoggerFactory
+import org.springframework.ai.tool.ToolCallback
 import org.springframework.cglib.proxy.Enhancer
-import org.springframework.context.support.StaticApplicationContext
 import org.springframework.stereotype.Service
 import org.springframework.util.ClassUtils
 import org.springframework.util.ReflectionUtils
@@ -112,17 +109,19 @@ internal data class AgenticInfo(
 class AgentMetadataReader(
     private val actionMethodManager: ActionMethodManager = DefaultActionMethodManager(),
     private val nameGenerator: MethodDefinedOperationNameGenerator = MethodDefinedOperationNameGenerator(),
-    agentStructureValidator: AgentStructureValidator = AgentStructureValidator(StaticApplicationContext()),
-    goapPathToCompletionValidator: GoapPathToCompletionValidator = GoapPathToCompletionValidator(),
+    agentStructureValidator: AgentStructureAgentValidator = AgentStructureAgentValidator.PERMIT_ALL,
+    pathToCompletionValidator: PathToCompletionAgentValidator = GoapPathToCompletionValidator(),
     private val requireInterfaceDeserializationAnnotations: Boolean = false,
 ) {
+
+    private val supervisorAgentFactory = SupervisorAgentFactory()
 
     private val logger = LoggerFactory.getLogger(AgentMetadataReader::class.java)
 
     private val agentValidationManager: AgentValidationManager = DefaultAgentValidationManager(
         listOf(
             agentStructureValidator,
-            goapPathToCompletionValidator
+            pathToCompletionValidator
         )
     )
 
@@ -171,21 +170,40 @@ class AgentMetadataReader(
         val getterGoals = findGoalGetters(targetType).map { getGoal(it, instance) }
         val actionMethods = findActionMethods(targetType)
         val conditionMethods = findConditionMethods(targetType)
+        val costMethods = findCostMethods(targetType, instance)
 
         val toolCallbacksOnInstance = safelyGetToolCallbacksFrom(ToolObject.from(instance))
 
         val conditions = conditionMethods.map { createCondition(it, instance) }.toSet()
-        val (actions, actionGoals) = actionMethods.map { actionMethod ->
-            val guardrails = findGuardrailsForAction(actionMethod)
-            val action = actionMethodManager.createAction(actionMethod, instance, toolCallbacksOnInstance, guardrails)
-            Pair(action, createGoalFromActionMethod(actionMethod, action, instance))
-        }.unzip()
+
+        // Collect all actions and goals, including those from @State classes
+        val allActions = mutableListOf<CoreAction>()
+        val allGoals = mutableListOf<AgentCoreGoal>()
+        val processedStateTypes = mutableSetOf<Class<*>>()
+
+        // Process top-level action methods
+        for (actionMethod in actionMethods) {
+            val action = actionMethodManager.createAction(actionMethod, instance, toolCallbacksOnInstance, costMethods)
+            allActions.add(action)
+            createGoalFromActionMethod(actionMethod, action, instance)?.let { allGoals.add(it) }
+
+            // Check if this action returns a @State type and unroll it
+            val returnType = actionMethod.returnType
+            unrollStateType(
+                stateType = returnType,
+                agentInstance = instance,
+                toolCallbacksOnInstance = toolCallbacksOnInstance,
+                allActions = allActions,
+                allGoals = allGoals,
+                processedStateTypes = processedStateTypes,
+            )
+        }
 
         val plannerType = agenticInfo.agentAnnotation?.planner ?: PlannerType.GOAP
 
         val goals = buildSet {
             addAll(getterGoals)
-            addAll(actionGoals.filterNotNull())
+            addAll(allGoals)
             if (plannerType == PlannerType.UTILITY) {
                 // Synthetic goal for utility-based agents
                 add(NIRVANA)
@@ -203,24 +221,58 @@ class AgentMetadataReader(
         }
 
         val agent = if (agenticInfo.agentAnnotation != null) {
-            CoreAgent(
-                name = agenticInfo.agentName(),
-                provider = agenticInfo.agentAnnotation.provider.ifBlank {
-                    instance.javaClass.`package`.name
-                },
-                description = agenticInfo.agentAnnotation.description,
-                version = Semver(agenticInfo.agentAnnotation.version),
-                conditions = conditions,
-                actions = actions,
-                goals = goals,
-                stuckHandler = instance as? StuckHandler,
-                opaque = agenticInfo.agentAnnotation.opaque,
-            )
+            if (plannerType == PlannerType.SUPERVISOR) {
+                // Find the goal action (the action with @AchievesGoal)
+                val goalActions = actionMethods.filter { it.isAnnotationPresent(AchievesGoal::class.java) }
+                if (goalActions.isEmpty()) {
+                    logger.warn(
+                        "SUPERVISOR planner requires at least one @AchievesGoal action on {}",
+                        targetType.name,
+                    )
+                    return null
+                }
+                if (goalActions.size > 1) {
+                    logger.warn(
+                        "SUPERVISOR planner currently supports only one @AchievesGoal action, found {} on {}",
+                        goalActions.size,
+                        targetType.name,
+                    )
+                    return null
+                }
+                val goalAction = allActions.find { action ->
+                    goalActions.any { method ->
+                        action.name.endsWith(".${method.name}")
+                    }
+                } ?: error("Goal action not found in allActions")
+
+                supervisorAgentFactory.createSupervisorAgent(
+                    agenticInfo = agenticInfo,
+                    instance = instance,
+                    goalAction = goalAction,
+                    allActions = allActions,
+                    goals = goals,
+                    conditions = conditions,
+                )
+            } else {
+                CoreAgent(
+                    name = agenticInfo.agentName(),
+                    provider = agenticInfo.agentAnnotation.provider.ifBlank {
+                        instance.javaClass.`package`.name
+                    },
+                    description = agenticInfo.agentAnnotation.description,
+                    version = Semver(agenticInfo.agentAnnotation.version),
+                    conditions = conditions,
+                    actions = allActions,
+                    goals = goals,
+                    stuckHandler = instance as? StuckHandler,
+                    opaque = agenticInfo.agentAnnotation.opaque,
+                )
+            }
         } else {
             AgentScope(
                 name = agenticInfo.type.name,
                 conditions = conditions,
-                actions = actions,
+                actions = allActions,
                 goals = goals,
             )
         }
@@ -236,6 +288,148 @@ class AgentMetadataReader(
         }
 
         return agent
+    }
+
+    /**
+     * Recursively unroll @State types to extract their actions and goals.
+     * If the type is a @State class or an interface/sealed class with @State implementations,
+     * extract all @Action methods from those state classes and add them to the agent.
+     */
+    private fun unrollStateType(
+        stateType: Class<*>,
+        agentInstance: Any,
+        toolCallbacksOnInstance: List<ToolCallback>,
+        allActions: MutableList<CoreAction>,
+        allGoals: MutableList<AgentCoreGoal>,
+        processedStateTypes: MutableSet<Class<*>>,
+    ) {
+        // Find all @State classes to process
+        val stateClasses = findStateClasses(stateType)
+        for (stateClass in stateClasses) {
+            if (processedStateTypes.contains(stateClass)) {
+                continue
+            }
+            processedStateTypes.add(stateClass)
+            // Find action methods in the state class
+            val stateActionMethods = findActionMethods(stateClass)
+            for (actionMethod in stateActionMethods) {
+                val action = createActionFromStateMethod(
+                    actionMethod,
+                    stateClass,
+                )
+                allActions.add(action)
+                createGoalFromStateActionMethod(actionMethod, action, stateClass, agentInstance)?.let {
+                    allGoals.add(it)
+                }
+                // Recursively unroll if this action also returns a @State type
+                unrollStateType(
+                    stateType = actionMethod.returnType,
+                    agentInstance = agentInstance,
+                    toolCallbacksOnInstance = toolCallbacksOnInstance,
+                    allActions = allActions,
+                    allGoals = allGoals,
+                    processedStateTypes = processedStateTypes,
+                )
+            }
+        }
+    }
+
+    /**
+     * Find all @State classes for a given type.
+     * If the type itself is annotated with @State, return it.
+     * If the type is an interface or sealed class, find all implementations/subclasses
+     * that are annotated with @State.
+     */
+    private fun findStateClasses(type: Class<*>): List<Class<*>> {
+        val result = mutableListOf<Class<*>>()
+        // Check if the type itself is a @State
+        if (isStateType(type)) {
+            validateStateClass(type)
+            result.add(type)
+        }
+        // Check for subclasses/implementations that are @State
+        // This handles sealed classes, interfaces with implementations, and abstract classes
+        val jvmType = JvmType(type)
+        val children = jvmType.children()
+        for (child in children) {
+            if (isStateType(child.clazz)) {
+                validateStateClass(child.clazz)
+                result.add(child.clazz)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Validates a @State class and logs warnings for potential issues.
+     * Non-static inner classes (Java) or inner classes (Kotlin) may cause
+     * serialization/persistence issues because they hold a reference to their enclosing instance.
+     */
+    private fun validateStateClass(stateClass: Class<*>) {
+        if (stateClass.enclosingClass != null && !java.lang.reflect.Modifier.isStatic(stateClass.modifiers)) {
+            logger.warn(
+                """
+                |
+                |========================================================================
+                | WARNING: @State class '${stateClass.simpleName}' is a non-static inner class.
+                | This may cause serialization/persistence issues because it holds a
+                | reference to its enclosing class '${stateClass.enclosingClass.simpleName}'.
+                | Consider making it a static nested class (Java) or a top-level class.
+                |========================================================================
+                """.trimMargin()
+            )
+        }
+    }
+
+    /**
+     * Create an action from a method defined in a @State class.
+     * The state instance will be created at runtime from the blackboard.
+     */
+    private fun createActionFromStateMethod(
+        method: Method,
+        stateClass: Class<*>,
+    ): CoreAction {
+        return StateActionMethodManager(
+            actionMethodManager = actionMethodManager,
+        ).createAction(method, stateClass)
+    }
+
+    /**
+     * Create a goal from an @Action method in a @State class that also has @AchievesGoal.
+     */
+    private fun createGoalFromStateActionMethod(
+        method: Method,
+        action: CoreAction,
+        stateClass: Class<*>,
+        agentInstance: Any,
+    ): AgentCoreGoal? {
+        val actionAnnotation = method.getAnnotation(Action::class.java)
+        val goalAnnotation = method.getAnnotation(AchievesGoal::class.java) ?: return null
+        val inputBinding = IoBinding(
+            name = actionAnnotation.outputBinding,
+            type = method.returnType.name,
+        )
+        // Exclude trigger preconditions from goal - they control when the action fires,
+        // not whether the goal was achieved.
+        val triggerType = findTriggerType(method)
+        val triggerPrecondition = if (triggerType != null) triggerPrecondition(triggerType) else null
+        val goalPreconditions = action.preconditions.keys
+            .filter { it != triggerPrecondition }
+            .toSet()
+        return AgentCoreGoal(
+            name = "${stateClass.simpleName}.${method.name}",
+            description = goalAnnotation.description,
+            inputs = setOf(inputBinding),
+            outputType = JvmType(method.returnType),
+            value = { goalAnnotation.value },
+            pre = setOf(Rerun.hasRunCondition(action)) + goalPreconditions,
+            export = Export(
+                local = goalAnnotation.export.local,
+                remote = goalAnnotation.export.remote,
+                name = goalAnnotation.export.name.ifBlank { null },
+                startingInputTypes = goalAnnotation.export.startingInputTypes.map { it.java }.toSet(),
+            )
+        )
     }
 
     private fun findGuardrailsForAction(actionMethod: Method): List<GuardrailEvaluation> {
@@ -260,6 +454,30 @@ class AgentMetadataReader(
                 isConditionMethod(method, type)
             })
         return conditionMethods
+    }
+
+    /**
+     * Find all @Cost methods on the type and return a map of cost method name -> CostMethodInfo.
+     */
+    private fun findCostMethods(
+        type: Class<*>,
+        instance: Any,
+    ): Map<String, CostMethodInfo> {
+        val costMethods = mutableMapOf<String, CostMethodInfo>()
+        ReflectionUtils.doWithMethods(
+            type,
+            { method ->
+                val costAnnotation = method.getAnnotation(Cost::class.java)
+                val name = costAnnotation.name.ifBlank {
+                    nameGenerator.generateName(instance, method.name)
+                }
+                costMethods[name] = CostMethodInfo(method, instance)
+            },
+            { method ->
+                method.isAnnotationPresent(Cost::class.java) &&
+                        (type.declaredMethods.contains(method) || isMethodFromSupertype(method, type))
+            })
+        return costMethods
     }
 
     private fun findActionMethods(type: Class<*>): List<Method> {
@@ -465,6 +683,14 @@ class AgentMetadataReader(
             name = actionAnnotation.outputBinding,
             type = method.returnType.name,
         )
+        // Exclude trigger preconditions from goal - they control when the action fires,
+        // not whether the goal was achieved. After the action runs, the lastResult changes
+        // and the trigger condition becomes false, which should not prevent goal completion.
+        val triggerType = findTriggerType(method)
+        val triggerPrecondition = if (triggerType != null) triggerPrecondition(triggerType) else null
+        val goalPreconditions = action.preconditions.keys
+            .filter { it != triggerPrecondition }
+            .toSet()
         return AgentCoreGoal(
             name = nameGenerator.generateName(instance, method.name),
             description = goalAnnotation.description,
@@ -472,7 +698,7 @@ class AgentMetadataReader(
             outputType = JvmType(method.returnType),
             value = { goalAnnotation.value },
             // Add precondition of the action having run
-            pre = setOf(Rerun.hasRunCondition(action)) + action.preconditions.keys.toSet(),
+            pre = setOf(Rerun.hasRunCondition(action)) + goalPreconditions,
             export = Export(
                 local = goalAnnotation.export.local,
                 remote = goalAnnotation.export.remote,

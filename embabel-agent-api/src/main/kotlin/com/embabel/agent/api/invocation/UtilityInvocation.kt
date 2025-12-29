@@ -34,12 +34,12 @@ import java.util.concurrent.CompletableFuture
 data class UtilityInvocation @JvmOverloads constructor(
     private val agentPlatform: AgentPlatform,
     private val processOptions: ProcessOptions = ProcessOptions(),
-    private val agentScopeBuilder: AgentScopeBuilder = AgentScopeBuilder.fromPlatform(agentPlatform),
-) : UntypedInvocation {
+    private val agentScopeBuilder: AgentScopeBuilder = agentPlatform,
+) : BaseInvocation<UtilityInvocation>, ScopedInvocation<UtilityInvocation> {
 
     private val logger = LoggerFactory.getLogger(javaClass)
 
-    fun withProcessOptions(options: ProcessOptions): UtilityInvocation =
+    override fun withProcessOptions(options: ProcessOptions): UtilityInvocation =
         copy(processOptions = options)
 
     /**
@@ -50,7 +50,7 @@ data class UtilityInvocation @JvmOverloads constructor(
             processOptions.withAdditionalEarlyTerminationPolicy(EarlyTerminationPolicy.ON_STUCK)
         )
 
-    fun withScope(agentScopeBuilder: AgentScopeBuilder): UtilityInvocation =
+    override fun withScope(agentScopeBuilder: AgentScopeBuilder): UtilityInvocation =
         copy(agentScopeBuilder = agentScopeBuilder)
 
     override fun runAsync(
@@ -75,9 +75,12 @@ data class UtilityInvocation @JvmOverloads constructor(
         return agentPlatform.start(agentProcess)
     }
 
-    private fun createPlatformAgent(): Agent {
+    /**
+     * Create a platform agent for utility invocations
+     */
+    fun createPlatformAgent(): Agent {
         val agent = agentScopeBuilder
-            .build()
+            .createAgentScope()
             .createAgent(
                 name = agentPlatform.name,
                 provider = EMBABEL_PROVIDER,

@@ -17,6 +17,7 @@ package com.embabel.agent.rag.service.support
 
 import com.embabel.agent.rag.model.Chunk
 import com.embabel.agent.rag.model.Retrievable
+import com.embabel.agent.rag.service.RegexSearchOperations
 import com.embabel.agent.rag.service.TextSearch
 import com.embabel.agent.tools.file.FileTools
 import com.embabel.common.core.types.SimilarityResult
@@ -28,7 +29,6 @@ import java.nio.file.Path
 import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
-import kotlin.io.path.pathString
 
 /**
  * Perform text search on files in a directory.
@@ -46,7 +46,7 @@ import kotlin.io.path.pathString
  * **Tip:** Use a restrictive [Config.fileGlob] pattern (e.g., `**&#47;*.kt`) to reduce the number of
  * files scanned and improve performance.
  *
- * For larger directories or frequent searches, use [com.embabel.agent.rag.lucene.LuceneRagFacetProvider]
+ * For larger directories or frequent searches, use [com.embabel.agent.rag.lucene.LuceneSearchOperations]
  * which provides proper Lucene indexing and is orders of magnitude faster after initial indexing.
  *
  * @param directory Root directory to search in
@@ -55,7 +55,7 @@ import kotlin.io.path.pathString
 class DirectoryTextSearch @JvmOverloads constructor(
     private val directory: String,
     private val config: Config = Config(),
-) : TextSearch {
+) : TextSearch, RegexSearchOperations {
 
     /**
      * Configuration for [DirectoryTextSearch].
@@ -97,6 +97,8 @@ class DirectoryTextSearch @JvmOverloads constructor(
     private val globMatcher = config.fileGlob?.let {
         java.nio.file.FileSystems.getDefault().getPathMatcher("glob:$it")
     }
+
+    override val luceneSyntaxNotes: String = "Not supported"
 
     override fun <T : Retrievable> textSearch(
         request: TextSimilaritySearchRequest,

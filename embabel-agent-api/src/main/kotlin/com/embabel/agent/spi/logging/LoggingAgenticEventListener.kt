@@ -42,8 +42,6 @@ interface LoggingPersonality {
      */
     val logger: Logger
 
-    val bannerWidth: Int get() = BANNER_WIDTH
-
     fun lineSeparator(
         text: String,
         bannerChar: String,
@@ -172,6 +170,9 @@ open class LoggingAgenticEventListener(
             .trimMargin()
             .indentLines(level = 1, skipIndentFirstLine = true)
 
+    protected open fun getStateTransitionEventMessage(e: StateTransitionEvent): String =
+        "[${e.processId}] transitioned to state: ${e.newState}"
+
     protected open fun getEarlyTerminationMessage(e: EarlyTermination): String =
         "[${e.processId}] early termination by ${e.policy} for ${e.reason} - error=${e.error}"
 
@@ -221,9 +222,9 @@ open class LoggingAgenticEventListener(
     protected open fun getChatModelCallEventMessage(e: ChatModelCallEvent<*>): String {
         val promptInfo = "using ${e.llm.name.color(colorPalette.highlight)}\n${
             e.springAiPrompt.toInfoString().color(AnsiColor.GREEN)
-        }\nprompt id: '${e.interaction.id}'\ntools: [${
-            e.interaction.toolCallbacks.joinToString { it.toolDefinition.name() }
-                .color(AnsiColor.BRIGHT_MAGENTA)
+        }\nprompt id: '${e.interaction.id}'\ntools: [\n${
+            e.interaction.toolCallbacks.joinToString("\n----\n") { it.toolDefinition.name() + ": " + it.toolDefinition.description() }
+                .color(colorPalette.highlight)
         }]"
         return "${e.processId} Spring AI ChatModel call:\n${promptInfo}"
     }
@@ -265,6 +266,10 @@ open class LoggingAgenticEventListener(
 
             is AgentProcessPlanFormulatedEvent -> {
                 logger.info(getAgentProcessPlanFormulatedEventMessage(event))
+            }
+
+            is StateTransitionEvent -> {
+                logger.info(getStateTransitionEventMessage(event))
             }
 
             is EarlyTermination -> {

@@ -55,7 +55,7 @@ fun highlight(text: String) = "<$text>".color(HitchhikerColorPalette.BABEL_GREEN
  */
 @Service
 @ConditionalOnProperty(
-    name = ["embabel.agent.platform.logging.personality"],
+    name = ["embabel.agent.logging.personality"],
     havingValue = "hitchhiker"
 )
 class HitchhikerLoggingAgenticEventListener : LoggingAgenticEventListener(
@@ -177,4 +177,6 @@ The standard repository for all knowledge and wisdom in the universe
     override fun getProgressUpdateEventMessage(e: ProgressUpdateEvent): String =
         "[${e.processId}] Progress: ${e.createProgressBar(length = 50).color(HitchhikerColorPalette.BABEL_GREEN)}"
 
+    override fun getStateTransitionEventMessage(e: StateTransitionEvent): String =
+        "[${e.processId}] ${highlight("IMPROBABILITY DRIVE")}: The infinite improbability of transitioning to ${e.newState::class.java.simpleName} has been achieved. Don't Panic."
 }

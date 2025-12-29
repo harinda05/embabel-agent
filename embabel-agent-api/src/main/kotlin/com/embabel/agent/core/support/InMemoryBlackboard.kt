@@ -43,6 +43,14 @@ class InMemoryBlackboard(
         }
     }
 
+    override fun clear() {
+        _map.clear()
+        synchronized(_entries) {
+            _entries.clear()
+        }
+        hiddens.clear()
+    }
+
     override fun hide(what: Any) {
         hiddens += what
     }
@@ -98,8 +106,9 @@ class InMemoryBlackboard(
         key: String,
         value: Boolean,
     ): Blackboard {
+        // Only store in _map, not in _entries. Conditions should not appear
+        // in the objects list or affect lastResult().
         _map[key] = value
-        _entries.add(value)
         return this
     }
 
@@ -112,7 +121,7 @@ class InMemoryBlackboard(
     }
 
     override fun expressionEvaluationModel(): Map<String, Any> {
-        return _map.toMap() // Return a snapshot copy
+        return _map.toMap()
     }
 
     override fun infoString(
